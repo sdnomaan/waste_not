@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WasteNot - Food Rescue Agent</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { min-height: 100vh; }
+        .message { max-width: 90%; border-radius: 1rem; padding: 0.9rem 1rem; }
+        .message-user { margin-left: auto; background: #dcfce7; }
+        .message-agent { margin-right: auto; background: #f3f4f6; }
+        .message-label { font-size: 0.72rem; color: #6b7280; font-weight: 700; margin-bottom: 0.3rem; }
+        .message-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .tool-badges { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
+        .tool-badge { border-radius: 999px; background: #dbeafe; color: #1e40af; font-size: 0.7rem; padding: 0.15rem 0.55rem; }
+        .activity-item, .state-group { border-bottom: 1px solid #e5e7eb; padding: 0.7rem 0; }
+        .activity-title, .state-group h3 { font-weight: 700; font-size: 0.85rem; }
+        .activity-detail, .state-group li, .state-group p { color: #4b5563; font-size: 0.8rem; margin-top: 0.2rem; overflow-wrap: anywhere; }
+        .activity-item time { display: block; color: #9ca3af; font-size: 0.7rem; margin-top: 0.25rem; }
+        .empty-state { color: #6b7280; font-size: 0.85rem; }
+        .status-error { color: #b91c1c; }
+        textarea:disabled { opacity: 0.65; }
+        .location-pill { display: inline-block; padding: 2px 10px; border-radius: 9999px; font-size: 11px; font-weight: 500; }
+        .location-detected { background: #dcfce7; color: #15803d; }
+        .location-default  { background: #f1f5f9; color: #64748b; }
+        .eval-total  { font-size: 2rem; font-weight: 800; color: #15803d; line-height: 1; }
+        .eval-max    { font-size: 1rem; color: #6b7280; }
+        .eval-breakdown { font-size: 0.75rem; color: #6b7280; margin-top: 4px; }
+        .eval-label  { font-size: 0.7rem; color: #9ca3af; margin-top: 4px; font-style: italic; }
+        .eval-warning{ font-size: 0.75rem; color: #b45309; margin-top: 4px; }
+        .guardrail-block { background: #fef9c3; border-left: 4px solid #ca8a04; padding: 8px 12px; border-radius: 6px; font-size: 0.8rem; }
+        [dir="rtl"] .message-user { margin-left: 0; margin-right: auto; }
+        [dir="rtl"] .message-agent { margin-right: 0; margin-left: auto; }
+        [dir="rtl"] .guardrail-block { border-left: 0; border-right: 4px solid #ca8a04; }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-900">
+    <main class="max-w-7xl mx-auto p-4 md:p-8">
+        <header class="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div>
+                <h1 class="text-3xl font-bold text-green-700">WasteNot</h1>
+                <p class="text-gray-600" data-i18n="tagline">Food rescue coordination, directed by you</p>
+            </div>
+            <div class="flex items-center gap-4">
+                <span id="location-pill" class="location-pill location-default" data-i18n="location_detecting">📍 Detecting...</span>
+                <label for="donor-id" class="text-xs text-gray-600">
+                    <span data-i18n="donor_id">Donor ID</span>
+                    <input id="donor-id" type="text" maxlength="64" autocomplete="off"
+                        class="ml-1 w-28 rounded border border-gray-300 px-2 py-1 text-sm text-gray-900"
+                        placeholder="optional" data-i18n-placeholder="optional">
+                </label>
+                <div class="flex gap-1" role="group" aria-label="Language">
+                    <button id="language-en" type="button" class="rounded border border-gray-300 bg-white px-2 py-1 text-xs font-semibold" aria-pressed="true">EN</button>
+                    <button id="language-ar" type="button" class="rounded border border-gray-300 bg-white px-2 py-1 text-xs font-semibold" aria-pressed="false">العربية</button>
+                </div>
+                <a href="capability-map.html" target="_blank" class="text-xs text-blue-600 underline font-medium" data-i18n="agent_map">Agent Map</a>
+                <a id="view-trace-btn" href="trace-viewer.html" target="_blank" style="display:none"
+                   class="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1 text-xs text-blue-700 hover:bg-blue-100 font-medium" data-i18n="view_trace">
+                   View Last Run Trace
+                </a>
+                <span class="text-xs text-gray-500"><span data-i18n="session">Session:</span> <span id="session-id">Starting...</span></span>
+                <button id="load-accounting-fixture" type="button"
+                    class="rounded-lg border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100" data-i18n="load_fixture">
+                    Load accounting fixture
+                </button>
+                <button id="new-session" type="button" class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50" data-i18n="new_conversation">
+                    New conversation
+                </button>
+            </div>
+        </header>
+
+        <div id="session-mode-banner" class="hidden mb-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="status">
+            <strong data-i18n="simulation_only">SIMULATION ONLY.</strong> <span data-i18n="simulation_banner">This synthetic accounting fixture does not call AWS or create real dispatch, delivery, notification, or impact records. Use “New conversation” for the live agent.</span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <section class="flex min-h-[72vh] flex-col rounded-xl bg-white shadow-sm lg:col-span-2">
+                <div class="border-b px-5 py-4">
+                    <h2 class="font-bold" data-i18n="command_agent">Command the agent</h2>
+                    <p class="text-sm text-gray-500" data-i18n="command_helper">Describe the task in your own words. The agent will choose whether tools are needed.</p>
+                </div>
+                <div id="conversation" class="flex-1 space-y-4 overflow-y-auto p-5" aria-live="polite"></div>
+                <form id="command-form" class="border-t p-4">
+                    <label class="sr-only" for="command" data-i18n="your_instruction">Your instruction</label>
+                    <div class="flex items-end gap-3">
+                        <textarea id="command" rows="2" required maxlength="4000"
+                            class="min-w-0 flex-1 resize-y rounded-lg border border-gray-300 px-3 py-2 focus:border-green-600 focus:outline-none focus:ring-2 focus:ring-green-100"
+                            placeholder="What would you like WasteNot to do?" data-i18n-placeholder="command_placeholder"></textarea>
+                        <button id="send-command" type="submit" class="rounded-lg bg-green-700 px-5 py-3 font-semibold text-white hover:bg-green-800 disabled:cursor-wait disabled:opacity-50" data-i18n="send">
+                            Send
+                        </button>
+                    </div>
+                    <div class="mt-2 flex justify-between gap-2 text-xs text-gray-500">
+                        <span data-i18n="keyboard_hint">Enter to send · Shift+Enter for a new line</span>
+                        <span id="status" role="status">Starting session...</span>
+                    </div>
+                </form>
+            </section>
+
+            <aside class="space-y-6">
+                <section class="rounded-xl bg-white p-5 shadow-sm">
+                    <h2 class="mb-2 font-bold" data-i18n="tool_activity">Tool activity</h2>
+                    <div id="activity-list" class="max-h-72 overflow-y-auto">
+                        <p class="empty-state" data-i18n="tool_activity_empty">Tool activity will appear here when the agent uses tools.</p>
+                    </div>
+                </section>
+                <section class="rounded-xl bg-white p-5 shadow-sm">
+                    <h2 class="mb-2 font-bold" data-i18n="operation_data">Live operation data</h2>
+                    <div id="state-content">
+                        <p class="empty-state" data-i18n="operation_empty">Results will appear here as you give the agent tasks.</p>
+                    </div>
+                </section>
+                <section class="rounded-xl bg-white p-5 shadow-sm">
+                    <h2 class="mb-2 font-bold" data-i18n="evaluation">Evaluation</h2>
+                    <div id="eval-score">
+                        <p class="empty-state" data-i18n="evaluation_empty">Score will appear after the agent completes a task.</p>
+                    </div>
+                </section>
+                <p class="px-1 text-xs text-gray-500">
+                    <span data-i18n="safety_note">Dispatch requires a food-safety check and valid check tokens. The agent should ask when it needs missing details or confirmation.</span>
+                </p>
+            </aside>
+        </div>
+    </main>
+    <script src="app.js"></script>
+</body>
+</html>

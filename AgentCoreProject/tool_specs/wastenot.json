@@ -1,0 +1,170 @@
+[
+  {
+    "name": "score_urgency",
+    "description": "Score urgency using food safety rules retrieved from the configured Amazon Bedrock Knowledge Base. Requires an explicitly confirmed storage_condition of room_temp or refrigerated; hot-held or ambiguous storage is not scored. Fails if no applicable rule can be retrieved and never substitutes a hardcoded holding time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "food_type": {"type": "string"},
+        "cooked_mins_ago": {"type": "number"},
+        "storage_condition": {"type": "string", "enum": ["room_temp", "refrigerated"]}
+      },
+      "required": ["food_type", "cooked_mins_ago", "storage_condition"]
+    }
+  },
+  {
+    "name": "register_surplus",
+    "description": "Persist a surplus listing on the matching donor's DynamoDB record. Requires an existing donor_id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "donor_id": {"type": "string"},
+        "food_type": {"type": "string"},
+        "quantity": {"type": "number"},
+        "expiry_time": {"type": "string"},
+        "dietary_info": {"type": "string"}
+      },
+      "required": ["donor_id", "food_type", "quantity", "expiry_time", "dietary_info"]
+    }
+  },
+  {
+    "name": "find_matches",
+    "description": "Read recipients from DynamoDB, geocode the pickup using Amazon Location Places, and rank eligible recipients using Amazon Location road distance and travel time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "food_type": {"type": "string"},
+        "quantity": {"type": "number"},
+        "location": {"type": "string", "description": "Address or latitude/longitude"},
+        "radius_km": {"type": "number"},
+        "dietary_info": {"type": "string", "description": "Food attributes that satisfy recipient constraints"}
+      },
+      "required": ["food_type", "quantity", "location", "radius_km", "dietary_info"]
+    }
+  },
+  {
+    "name": "check_constraints",
+    "description": "Validate food against the configured Bedrock Knowledge Base and recipient constraints. Requires explicitly confirmed room_temp or refrigerated storage and issues signed, expiring tokens required by dispatch_driver. Hot-held or ambiguous storage is not scored. Fails closed if no applicable safety guidance is available.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "trays": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tray_id": {"type": "string"},
+              "food_type": {"type": "string"},
+              "cooked_mins_ago": {"type": "number"},
+              "dietary_info": {"type": "string"},
+              "allergens": {"type": "array", "items": {"type": "string"}},
+              "portions": {"type": "number"}
+            },
+            "required": ["tray_id", "food_type", "cooked_mins_ago", "dietary_info", "portions"]
+          }
+        },
+        "travel_times": {
+          "type": "object",
+          "description": "Map of recipient_id to Amazon Location travel time in minutes",
+          "additionalProperties": {"type": "number"}
+        },
+        "storage_condition": {"type": "string", "enum": ["room_temp", "refrigerated"]}
+      },
+      "required": ["trays", "travel_times", "storage_condition"]
+    }
+  },
+  {
+    "name": "dispatch_driver",
+    "description": "Validate signed safety tokens, calculate a live multi-stop road route with Amazon Location Routes, check route ETAs against food safety deadlines, and atomically reserve an available DynamoDB driver.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "pickup": {"type": "string", "description": "Address or latitude/longitude"},
+        "drops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "recipient_id": {"type": "string"},
+              "tray_ids": {"type": "array", "items": {"type": "string"}},
+              "check_tokens": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["recipient_id", "tray_ids", "check_tokens"]
+          }
+        }
+      },
+      "required": ["pickup", "drops"]
+    }
+  },
+  {
+    "name": "send_notification",
+    "description": "Publish a bilingual delivery alert with allergen disclosure to the configured Amazon SNS topic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "recipient_id": {"type": "string"},
+        "trays": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tray_id": {"type": "string"},
+              "food_type": {"type": "string"},
+              "portions": {"type": "number"},
+              "allergens": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "eta_mins": {"type": "number"},
+        "language": {"type": "string", "enum": ["en", "ar"]}
+      },
+      "required": ["recipient_id", "trays", "eta_mins", "language"]
+    }
+  },
+  {
+    "name": "confirm_delivery",
+    "description": "Persist an idempotent delivery on the donor's DynamoDB record and release the assigned driver after all dispatch stops are confirmed. Use the exact IDs returned by dispatch_driver.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "delivery_id": {"type": "string"},
+        "recipient_id": {"type": "string"},
+        "quantity": {"type": "number"},
+        "donor_id": {"type": "string", "description": "Existing donor record that owns this delivery"},
+        "driver_id": {"type": "string", "description": "Driver ID returned by dispatch_driver"},
+        "dispatch_id": {"type": "string", "description": "Dispatch ID returned by dispatch_driver"}
+      },
+      "required": ["delivery_id", "recipient_id", "quantity", "donor_id", "driver_id", "dispatch_id"]
+    }
+  },
+  {
+    "name": "get_impact",
+    "description": "Read persisted delivery records from DynamoDB and compute impact using formulas retrieved from the Bedrock Knowledge Base.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "donor_id": {"type": "string"},
+        "period": {"type": "string", "description": "'all-time', YYYY, or YYYY-MM"}
+      },
+      "required": ["donor_id", "period"]
+    }
+  },
+  {
+    "name": "optimize_route",
+    "description": "Split a donation across eligible DynamoDB recipients using Amazon Location road distance/time, check allergen restrictions, validate holding time from the Bedrock Knowledge Base, and return signed tokens ready for dispatch. When food allergens are present, recipients with missing or empty allergen profiles are excluded; only explicit no-restriction profiles count as compatible. Requires explicitly confirmed room_temp or refrigerated storage; hot-held or ambiguous storage is not scored.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "food_type": {"type": "string"},
+        "total_portions": {"type": "number"},
+        "location": {"type": "string"},
+        "dietary_info": {"type": "string"},
+        "allergens": {"type": "array", "items": {"type": "string"}},
+        "radius_km": {"type": "number", "description": "Initial search radius in km"},
+        "cooked_mins_ago": {"type": "number", "description": "Minutes since food was cooked"},
+        "storage_condition": {"type": "string", "enum": ["room_temp", "refrigerated"]}
+      },
+      "required": ["food_type", "total_portions", "location", "dietary_info", "allergens", "cooked_mins_ago", "storage_condition"]
+    }
+  }
+]
